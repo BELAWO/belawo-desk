@@ -2470,7 +2470,11 @@ pub fn create_symmetric_key_msg(their_pk_b: [u8; 32]) -> (Bytes, Bytes, secretbo
 
 #[inline]
 pub fn using_public_server() -> bool {
+    // BELAWO: upstream treats "no custom rendezvous server" as "public RustDesk server". In this
+    // fork the built-in fallback list is our own self-hosted server, so only report "public" if
+    // one of the built-in servers is really RustDesk infrastructure (never the case for BELAWO).
     crate::get_custom_rendezvous_server(get_option("custom-rendezvous-server")).is_empty()
+        && config::RENDEZVOUS_SERVERS.iter().any(|s| is_public(s))
 }
 
 pub struct ThrottledInterval {
@@ -3275,6 +3279,13 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_builtin_rendezvous_servers_are_not_public() {
+        // BELAWO: using_public_server() must stay false for the built-in self-hosted server,
+        // otherwise the public-server restrictions and the "setup server" tip show up.
+        assert!(!config::RENDEZVOUS_SERVERS.iter().any(|s| is_public(s)));
     }
 
     #[test]
