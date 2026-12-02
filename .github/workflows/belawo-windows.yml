@@ -46,6 +46,30 @@ jobs:
       platform: x64
       target_version: Windows10
 
+  # BELAWO: unit tests of the updater logic (manifest validation, version order, signer match).
+  # The logic lives in its own tiny crate so that this takes about a minute and runs in
+  # parallel to the long Windows build. Run locally: cargo test -p belawo_update_core
+  test-update-core:
+    name: updater logic tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Test belawo_update_core
+        run: cargo test --locked -p belawo_update_core
+
   build-windows:
     name: x86_64-pc-windows-msvc
     needs: [generate-bridge, build-topmost-window]
@@ -54,11 +78,18 @@ jobs:
     # The Azure federated credential subject is environment based
     # (repo:BELAWO/belawo-desk:environment:windows-signing), so the OIDC token only matches
     # when the job declares this environment. The environment is restricted to the branch
-    # `belawo` and tags `v*`; runs from other refs are blocked.
-    environment: windows-signing
+    # `belawo` and tags `v*`; runs from other refs would be blocked, so they (feature branches,
+    # workflow_dispatch from a PR branch) run WITHOUT the environment: no secrets, no
+    # SIGNING_ENABLED variable, hence an unsigned build that is never released.
+    environment: ${{ (github.ref == 'refs/heads/belawo' || startsWith(github.ref, 'refs/tags/v')) && 'windows-signing' || '' }}
     permissions:
       contents: read
       id-token: write # OIDC login for Azure signing (only used when SIGNING_ENABLED == 'true')
+    # BELAWO: consumed by the `release` job. The environment variable SIGNING_ENABLED is only
+    # visible inside this job, so it is handed over as an output.
+    outputs:
+      signed: ${{ steps.meta.outputs.signed }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
     env:
       RUST_TARGET: x86_64-pc-windows-msvc
       VCPKG_TRIPLET: x64-windows-static
@@ -83,6 +114,32 @@ jobs:
           if [ -z "$VERSION" ]; then echo "could not read version"; exit 1; fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "Building BELAWO Desk $VERSION"
+
+      # BELAWO: release tags are v<version>-b<build> (e.g. v1.5.3-b2). The build number is compiled
+      # into the client (BELAWO_BUILD, see libs/belawo_update_core) and decides, together with the
+      # version, whether an installed client updates. Untagged builds are build 0 and keep the
+      # plain asset names. The tag regex must stay in sync with parse_release_tag() in
+      # libs/belawo_update_core and with the `release` job below.
+      - name: Derive BELAWO build number
+        shell: bash
+        run: |
+          ASSET_BASE="${APP_EXE_NAME}-${VERSION}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            if [[ ! "${GITHUB_REF_NAME}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-b(0|[1-9][0-9]{0,8})$ ]]; then
+              echo "::error::tag '${GITHUB_REF_NAME}' must look like v<version>-b<build>, e.g. v1.5.3-b2"
+              exit 1
+            fi
+            TAG_VERSION="${BASH_REMATCH[1]}"
+            TAG_BUILD="${BASH_REMATCH[2]}"
+            if [ "${TAG_VERSION}" != "${VERSION}" ]; then
+              echo "::error::tag version ${TAG_VERSION} does not match Cargo.toml version ${VERSION}"
+              exit 1
+            fi
+            echo "BELAWO_BUILD=${TAG_BUILD}" >> "$GITHUB_ENV"
+            ASSET_BASE="${ASSET_BASE}-b${TAG_BUILD}"
+            echo "BELAWO build ${TAG_BUILD}"
+          fi
+          echo "ASSET_BASE=${ASSET_BASE}" >> "$GITHUB_ENV"
 
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -275,7 +332,7 @@ jobs:
           python3 ./generate.py -f ../../${{ env.APP_EXE_NAME }}/ -o . -e ../../${{ env.APP_EXE_NAME }}/${{ env.APP_EXE_NAME }}.exe
           popd
           mkdir -p ./SignOutput
-          mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/${{ env.APP_EXE_NAME }}-${{ env.VERSION }}-x86_64.exe
+          mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/${{ env.ASSET_BASE }}-x86_64.exe
 
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
@@ -291,7 +348,7 @@ jobs:
           nuget restore msi.sln
           msbuild msi.sln -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
           $msi = Get-ChildItem ./Package/bin/*/Release/en-us/Package.msi | Select-Object -First 1
-          mv $msi.FullName ../../SignOutput/${{ env.APP_EXE_NAME }}-${{ env.VERSION }}-x86_64.msi
+          mv $msi.FullName ../../SignOutput/${{ env.ASSET_BASE }}-x86_64.msi
           sha256sum ../../SignOutput/*.msi
 
       - name: Sign portable exe and msi
@@ -314,12 +371,106 @@ jobs:
           ls -l ./SignOutput
           sha256sum ./SignOutput/*
 
+      - name: Release metadata
+        id: meta
+        shell: bash
+        env:
+          SIGNING_ENABLED: ${{ vars.SIGNING_ENABLED }}
+        run: |
+          if [ "${SIGNING_ENABLED}" = "true" ]; then SIGNED=true; SUFFIX=signed; else SIGNED=false; SUFFIX=unsigned; fi
+          NAME="belawo-desk-windows-x86_64-${ASSET_BASE#${APP_EXE_NAME}-}-${SUFFIX}"
+          echo "signed=${SIGNED}" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=${NAME}" >> "$GITHUB_OUTPUT"
+
       - name: Upload BELAWO Desk Windows x64
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: belawo-desk-windows-x86_64-${{ env.VERSION }}${{ vars.SIGNING_ENABLED == 'true' && '-signed' || '-unsigned' }}
+          name: ${{ steps.meta.outputs.artifact_name }}
           path: |
             ./SignOutput/*.exe
             ./SignOutput/*.msi
           if-no-files-found: error
           retention-days: 30
+
+  # BELAWO: publishes the signed packages as GitHub release and generates update.json, which the
+  # clients fetch via https://desk.belawo.at/update.json (redirect to
+  # .../releases/latest/download/update.json, see docs/plan-updater.md). Only for tags v<ver>-b<n>
+  # and only when the build was signed (SIGNING_ENABLED == 'true' in the windows-signing
+  # environment): unsigned builds are never released, because clients refuse unsigned packages.
+  # This is a separate job so that `contents: write` is not granted to the build job.
+  release:
+    name: GitHub release
+    needs: [test-update-core, build-windows]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.build-windows.outputs.signed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Must match RELEASE_URL_PREFIX in libs/belawo_update_core/src/lib.rs.
+      DOWNLOAD_BASE_URL: https://github.com/BELAWO/belawo-desk/releases/download
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Download signed packages
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.build-windows.outputs.artifact_name }}
+          path: dist
+
+      - name: Generate update.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-b(0|[1-9][0-9]{0,8})$ ]]; then
+            echo "::error::tag '${GITHUB_REF_NAME}' must look like v<version>-b<build>"; exit 1
+          fi
+          VERSION="${BASH_REMATCH[1]}"
+          BUILD="${BASH_REMATCH[2]}"
+          BASE="${APP_EXE_NAME}-${VERSION}-b${BUILD}-x86_64"
+          mkdir -p release
+          for ext in exe msi; do
+            f="$(find dist -type f -name "${BASE}.${ext}" | head -n1)"
+            if [ -z "$f" ]; then echo "::error::missing ${BASE}.${ext} in the build artifact"; ls -R dist; exit 1; fi
+            cp "$f" "release/${BASE}.${ext}"
+          done
+          url() { echo "${DOWNLOAD_BASE_URL}/${GITHUB_REF_NAME}/${BASE}.$1"; }
+          sha() { sha256sum "release/${BASE}.$1" | cut -d' ' -f1; }
+          size() { stat -c%s "release/${BASE}.$1"; }
+          jq -n \
+            --arg version "${VERSION}" --argjson build "${BUILD}" \
+            --arg published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg exe_url "$(url exe)" --arg exe_sha "$(sha exe)" --argjson exe_size "$(size exe)" \
+            --arg msi_url "$(url msi)" --arg msi_sha "$(sha msi)" --argjson msi_size "$(size msi)" \
+            '{version: $version, build: $build, published: $published,
+              windows_x86_64: {
+                exe: {url: $exe_url, sha256: $exe_sha, size: $exe_size},
+                msi: {url: $msi_url, sha256: $msi_sha, size: $msi_size}}}' > release/update.json
+          cat release/update.json
+          echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "RELEASE_BUILD=${BUILD}" >> "$GITHUB_ENV"
+
+      - name: Validate update.json with the client parser
+        run: cargo run --locked -p belawo_update_core --example validate_manifest -- release/update.json
+
+      - name: Create GitHub release
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Draft first, publish once all assets are attached: update.json must never be reachable
+          # (releases/latest/download/update.json) before the packages it points to exist.
+          gh release create "${GITHUB_REF_NAME}" release/* \
+            --repo "${GITHUB_REPOSITORY}" --verify-tag --draft \
+            --title "BELAWO Desk ${RELEASE_VERSION} (build ${RELEASE_BUILD})" \
+            --notes "Signed Windows x64 packages (exe, msi) and update.json for BELAWO Desk ${RELEASE_VERSION}, build ${RELEASE_BUILD}."
+          gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest
