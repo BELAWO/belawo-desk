@@ -1,0 +1,12 @@
+[package]
+name = "belawo_update_core"
+version = "0.1.0"
+edition = "2021"
+description = "BELAWO Desk updater: pure manifest/version/signer logic (no I/O, no platform code)"
+
+# Kept free of I/O and of the heavy RustDesk dependency tree so that its unit tests build in
+# about a minute in CI (cargo test -p belawo_update_core).
+[dependencies]
+serde = "1.0"
+serde_derive = "1.0"
+serde_json = "1.0"
