@@ -1319,7 +1319,9 @@ fn get_api_server_(api: String, custom: String) -> String {
             return format!("http://{}", s);
         }
     }
-    "https://admin.rustdesk.com".to_owned()
+    // BELAWO: no fallback to the public RustDesk API server (admin.rustdesk.com). With an empty
+    // API server the heartbeat/sysinfo/audit/login code paths do nothing.
+    "".to_owned()
 }
 
 #[inline]
