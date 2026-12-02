@@ -2595,13 +2595,20 @@ class _AboutState extends State<_About> {
       final scrollController = ScrollController();
       return SingleChildScrollView(
         controller: scrollController,
-        child: _Card(title: translate('About RustDesk'), children: [
+        // BELAWO: literal title instead of translate('About RustDesk'); the
+        // wordmark and the upstream attribution below are part of the rebrand.
+        child: _Card(title: 'BELAWO Desk', children: [
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(
-                height: 8.0,
-              ),
+              // BELAWO: wordmark (assets/logo.png, max 300x60), left aligned
+              Align(
+                alignment: Alignment.centerLeft,
+                child: loadLogo(),
+              ).marginOnly(bottom: 4.0),
+              SelectionArea(
+                  child: Text('Based on RustDesk (AGPL-3.0)')
+                      .marginSymmetric(vertical: 4.0)),
               SelectionArea(
                   child: Text('${translate('Version')}: $version')
                       .marginSymmetric(vertical: 4.0)),

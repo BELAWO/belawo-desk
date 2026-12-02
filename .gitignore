@@ -16,6 +16,10 @@ cert.pfx
 *.bak
 *png
 *svg
+# BELAWO branding sources and generated assets (see res/belawo/render.sh)
+!res/belawo/*.svg
+!flutter/assets/icon.png
+!flutter/assets/logo.png
 *jpg
 sciter.dll
 **pdb
