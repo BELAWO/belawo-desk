@@ -1,3 +1,4 @@
+mod authenticode;
 mod file;
 
 use super::{
@@ -26,6 +27,11 @@ pub fn update_to_verified(file: &str, expected_sha256: &str, expected_size: u64)
 
     let update_file = copy_and_verify_update_file_sha256(file, expected_sha256)?;
     if let Err(err) = update_file.verify_size(expected_size) {
+        update_file.cleanup();
+        return Err(err);
+    }
+    // BELAWO: never install a package that is not signed by the BELAWO signer.
+    if let Err(err) = update_file.verify_belawo_signature() {
         update_file.cleanup();
         return Err(err);
     }

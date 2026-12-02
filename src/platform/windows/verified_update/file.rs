@@ -32,6 +32,13 @@ impl VerifiedUpdateFile {
         remove_verified_update_file(&path);
     }
 
+    /// BELAWO: requires a valid Authenticode signature by the BELAWO signer organization.
+    /// Checks the already hash-verified copy through the handle that is kept open (deny write),
+    /// so the verified bytes are exactly the bytes that get installed.
+    pub fn verify_belawo_signature(&self) -> ResultType<String> {
+        super::authenticode::verify_update_signature(&self._file, &self.path)
+    }
+
     pub(super) fn verify_size(&self, expected_size: u64) -> ResultType<()> {
         let actual_size = self._file.metadata()?.len();
         if actual_size != expected_size {

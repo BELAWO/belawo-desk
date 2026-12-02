@@ -177,8 +177,9 @@ pub fn get_update_download_file_from_url(url: &str) -> Option<PathBuf> {
     let tag = segments.next()?;
     let filename = segments.next()?;
 
-    if owner != "rustdesk"
-        || repo != "rustdesk"
+    // BELAWO: updates come from the BELAWO release page (stock rustdesk releases are never used).
+    if owner != "BELAWO"
+        || repo != "belawo-desk"
         || releases != "releases"
         || download != "download"
         || tag.is_empty()
@@ -214,29 +215,31 @@ mod tests {
     #[test]
     fn update_download_file_accepts_expected_github_asset_urls() {
         let file = get_update_download_file_from_url(
-            "https://github.com/rustdesk/rustdesk/releases/download/1.4.0/rustdesk-1.4.0-x86_64.dmg",
+            "https://github.com/BELAWO/belawo-desk/releases/download/v1.4.0-b1/BELAWO-Desk-1.4.0-b1-x86_64.exe",
         )
         .expect("valid GitHub release asset URL");
 
         assert_eq!(
             file.file_name().and_then(|name| name.to_str()),
-            Some("rustdesk-1.4.0-x86_64.dmg")
+            Some("BELAWO-Desk-1.4.0-b1-x86_64.exe")
         );
     }
 
     #[test]
     fn update_download_file_rejects_untrusted_or_malformed_urls() {
         for url in [
-            "http://github.com/rustdesk/rustdesk/releases/download/1/rustdesk.exe",
+            "http://github.com/BELAWO/belawo-desk/releases/download/1/rustdesk.exe",
             "https://example.com/rustdesk.exe",
             "https://github.com/other/project/releases/download/1/rustdesk.exe",
-            "https://github.com/rustdesk/rustdesk/releases/download/1/",
-            "https://github.com/rustdesk/rustdesk/releases/download/1/nested/rustdesk.exe",
-            "https://github.com/rustdesk/rustdesk/releases/download/1/C:rustdesk.exe",
-            "https://user@github.com/rustdesk/rustdesk/releases/download/1/rustdesk.exe",
-            "https://github.com:443/rustdesk/rustdesk/releases/download/1/rustdesk.exe",
-            "https://github.com/rustdesk/rustdesk/releases/download/1/rustdesk.exe?download=1",
-            "https://github.com/rustdesk/rustdesk/releases/download/1/rustdesk.exe#download",
+            // stock RustDesk releases must never be accepted
+            "https://github.com/rustdesk/rustdesk/releases/download/1/rustdesk.exe",
+            "https://github.com/BELAWO/belawo-desk/releases/download/1/",
+            "https://github.com/BELAWO/belawo-desk/releases/download/1/nested/rustdesk.exe",
+            "https://github.com/BELAWO/belawo-desk/releases/download/1/C:rustdesk.exe",
+            "https://user@github.com/BELAWO/belawo-desk/releases/download/1/rustdesk.exe",
+            "https://github.com:443/BELAWO/belawo-desk/releases/download/1/rustdesk.exe",
+            "https://github.com/BELAWO/belawo-desk/releases/download/1/rustdesk.exe?download=1",
+            "https://github.com/BELAWO/belawo-desk/releases/download/1/rustdesk.exe#download",
             "not a url",
         ] {
             assert!(get_update_download_file_from_url(url).is_none(), "{url}");

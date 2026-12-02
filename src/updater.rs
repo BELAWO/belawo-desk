@@ -1,7 +1,11 @@
 mod artifact;
 mod download;
 
+// BELAWO: only the macOS root updater still goes through the stock-shaped check; Windows uses
+// `crate::belawo_update`.
+#[cfg(target_os = "macos")]
 use crate::common::do_check_software_update;
+#[cfg(target_os = "macos")]
 use artifact::verified_update_artifact_from_release_page_url;
 pub(crate) use artifact::{current_update_arch, current_update_format, current_update_platform};
 pub use artifact::{
@@ -200,49 +204,50 @@ fn check_update(manually: bool) -> ResultType<()> {
     if !(manually || config::Config::get_bool_option(keys::OPTION_ALLOW_AUTO_UPDATE)) {
         return Ok(());
     }
-    do_check_software_update()?;
-
-    let update_url = crate::common::SOFTWARE_UPDATE_URL.lock().unwrap().clone();
-    if update_url.is_empty() {
+    // BELAWO: the update source is the BELAWO manifest (src/belawo_update.rs), not the stock
+    // RustDesk release page. The installed package is additionally required to carry a valid
+    // Authenticode signature of the BELAWO signer (see `verified_update_path`).
+    let update_format = current_update_format(update_msi);
+    if update_format == "unknown" {
+        log::debug!("Automatic update is not supported on this platform.");
+        return Ok(());
+    }
+    let Some(artifact) = crate::belawo_update::check_for_update(update_msi)? else {
         log::debug!("No update available.");
-    } else {
-        let update_format = current_update_format(update_msi);
-        if update_format == "unknown" {
-            log::debug!("Automatic update is not supported on this platform.");
-            return Ok(());
-        }
-        let query = crate::update_metadata::UpdateArtifactQuery {
-            platform: current_update_platform(),
-            arch: current_update_arch(),
-            format: update_format,
-        };
-        let artifact = verified_update_artifact_from_release_page_url(&update_url, &query)?;
-        let download_url = artifact.url.as_str();
+        return Ok(());
+    };
+    if crate::belawo_update::is_rejected(&artifact.sha256) {
+        log::debug!(
+            "Skipping update {}: this package was rejected before.",
+            artifact.version
+        );
+        return Ok(());
+    }
+    let download_url = artifact.url.as_str();
+    #[cfg(target_os = "windows")]
+    let version = artifact.version.as_str();
+    #[cfg(target_os = "windows")]
+    log::debug!("New version available: {}", &version);
+    let Some(file_path) = get_update_download_file_from_url(download_url) else {
+        bail!("Failed to get the file path from the URL: {}", download_url);
+    };
+    ensure_verified_update_artifact(download_url, &file_path, artifact.size, &artifact.sha256)?;
+    // We have checked if the `conns` is empty before, but we need to check again.
+    // No need to care about the downloaded file here, because it's rare case that the `conns` are empty
+    // before the download, but not empty after the download.
+    if has_no_active_conns() {
         #[cfg(target_os = "windows")]
-        let version = artifact.version.as_str();
-        #[cfg(target_os = "windows")]
-        log::debug!("New version available: {}", &version);
-        let Some(file_path) = get_update_download_file_from_url(download_url) else {
-            bail!("Failed to get the file path from the URL: {}", download_url);
-        };
-        ensure_verified_update_artifact(download_url, &file_path, artifact.size, &artifact.sha256)?;
-        // We have checked if the `conns` is empty before, but we need to check again.
-        // No need to care about the downloaded file here, because it's rare case that the `conns` are empty
-        // before the download, but not empty after the download.
-        if has_no_active_conns() {
-            #[cfg(target_os = "windows")]
-            update_new_version(update_msi, version, &file_path, &artifact.sha256);
-            #[cfg(target_os = "macos")]
-            {
-                let Some(file_path) = file_path.to_str() else {
-                    bail!("Invalid UTF-8 path: {}", file_path.display());
-                };
-                crate::platform::macos::update_to_verified_dmg(
-                    file_path,
-                    &artifact.sha256,
-                    Some(artifact.size),
-                )?;
-            }
+        update_new_version(update_msi, version, &file_path, &artifact.sha256);
+        #[cfg(target_os = "macos")]
+        {
+            let Some(file_path) = file_path.to_str() else {
+                bail!("Invalid UTF-8 path: {}", file_path.display());
+            };
+            crate::platform::macos::update_to_verified_dmg(
+                file_path,
+                &artifact.sha256,
+                Some(artifact.size),
+            )?;
         }
     }
     Ok(())
@@ -264,6 +269,19 @@ fn verified_update_path(
             return None;
         }
     };
+    // BELAWO: the hash only proves that the download is intact. Require a valid Authenticode
+    // signature of the BELAWO signer; otherwise refuse, and do not download this package again
+    // until the process restarts (no retry loop).
+    match update_file.verify_belawo_signature() {
+        Ok(signer) => log::info!("Update {} is signed by {:?}", kind, signer),
+        Err(e) => {
+            log::error!("Refusing to update from unsigned or foreign-signed {}: {}", kind, e);
+            crate::belawo_update::mark_rejected(expected_sha256);
+            update_file.cleanup();
+            remove_update_file(file_path);
+            return None;
+        }
+    }
     let update_path = match update_file.path_str() {
         Ok(path) => path.to_owned(),
         Err(e) => {
