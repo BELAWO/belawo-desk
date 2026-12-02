@@ -30,6 +30,8 @@ pub mod ipc;
 )))]
 pub mod ui;
 pub(crate) mod update_metadata;
+// BELAWO: manifest based self-update source (replaces the stock RustDesk update check)
+pub(crate) mod belawo_update;
 pub(crate) mod update_hash;
 #[cfg(target_os = "macos")]
 mod manual_update;

@@ -1145,92 +1145,23 @@ pub(crate) fn display_version_from_release_id(release_id: &str) -> ResultType<St
     Ok(display_version.to_owned())
 }
 
-// BELAWO: see `do_check_software_update`.
-const BELAWO_UPDATE_CHECK_DISABLED: bool = true;
-
 fn clear_software_update_url() {
     let mut update_url = SOFTWARE_UPDATE_URL.lock().unwrap();
     *update_url = String::new();
 }
 
-fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
-    let resp: hbb_common::VersionCheckResponse = serde_json::from_slice(&bytes)?;
-    let response_url = resp.url;
-    let release_id = release_id_from_update_url(&response_url)?;
-    let latest_release_version = display_version_from_release_id(&release_id)?;
-
-    if get_version_number(&latest_release_version) > get_version_number(crate::VERSION) {
-        #[cfg(feature = "flutter")]
-        {
-            let mut m = HashMap::new();
-            m.insert("name", "check_software_update_finish");
-            m.insert("url", &response_url);
-            if let Ok(data) = serde_json::to_string(&m) {
-                let _ = crate::flutter::push_global_event(crate::flutter::APP_TYPE_MAIN, data);
-            }
-        }
-        *SOFTWARE_UPDATE_URL.lock().unwrap() = response_url;
-    } else {
-        clear_software_update_url();
+// BELAWO: the stock update check (api.rustdesk.com + GitHub rustdesk/rustdesk releases) was
+// replaced by the BELAWO manifest check in `crate::belawo_update`. `SOFTWARE_UPDATE_URL` is a
+// stock RustDesk release page URL (consumed by the stock UI banner / metadata verification), so
+// it is never set here; the Windows auto updater (`updater::check_update`) calls
+// `belawo_update::check_for_update` directly and installs only signed packages.
+pub fn do_check_software_update() -> hbb_common::ResultType<()> {
+    clear_software_update_url();
+    match crate::belawo_update::check_for_update(false)? {
+        Some(artifact) => log::info!("BELAWO update available: {}", artifact.version),
+        None => log::debug!("No BELAWO update available."),
     }
     Ok(())
-}
-
-// No need to check `danger_accept_invalid_cert` for now.
-// Because the url is always `https://api.rustdesk.com/version/latest`.
-#[tokio::main(flavor = "current_thread")]
-pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
-    // BELAWO: the stock update check (api.rustdesk.com + GitHub rustdesk/rustdesk releases) is
-    // disabled, otherwise the updater would replace this branded build with stock RustDesk.
-    // Every update path (auto update, manual check, UI banner, macOS root updater) goes through
-    // this function. Set BELAWO_UPDATE_CHECK_DISABLED to false once a BELAWO updater exists.
-    if BELAWO_UPDATE_CHECK_DISABLED {
-        clear_software_update_url();
-        bail!("Software update check is disabled in BELAWO-Desk");
-    }
-    let (request, url) =
-        hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
-    let proxy_conf = Config::get_socks();
-    let tls_url = get_url_for_tls(&url, &proxy_conf);
-    let tls_type = get_cached_tls_type(tls_url);
-    let is_tls_not_cached = tls_type.is_none();
-    let tls_type = tls_type.unwrap_or(TlsType::Rustls);
-    let client = create_http_client_async(tls_type, false);
-    let latest_release_response: ResultType<_> = match client.post(&url).json(&request).send().await
-    {
-        Ok(resp) => Ok((tls_type, resp)),
-        Err(err) => {
-            if is_tls_not_cached && err.is_request() {
-                let tls_type = TlsType::NativeTls;
-                let client = create_http_client_async(tls_type, false);
-                match client.post(&url).json(&request).send().await {
-                    Ok(resp) => Ok((tls_type, resp)),
-                    Err(err) => Err(err.into()),
-                }
-            } else {
-                Err(err.into())
-            }
-        }
-    };
-    let response_bytes = match latest_release_response {
-        Ok((used_tls_type, response)) => {
-            upsert_tls_cache(tls_url, used_tls_type, false);
-            let status = response.status();
-            if !status.is_success() {
-                Err(anyhow!(
-                    "Software update check failed with HTTP status: {status}"
-                ))
-            } else {
-                response.bytes().await.map_err(|err| err.into())
-            }
-        }
-        Err(err) => Err(err),
-    };
-    let result = response_bytes.and_then(process_software_update_check_response);
-    if result.is_err() {
-        clear_software_update_url();
-    }
-    result
 }
 
 #[inline]
