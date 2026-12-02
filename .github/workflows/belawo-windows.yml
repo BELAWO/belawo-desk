@@ -51,9 +51,14 @@ jobs:
     needs: [generate-bridge, build-topmost-window]
     runs-on: windows-2022
     timeout-minutes: 150
+    # The Azure federated credential subject is environment based
+    # (repo:BELAWO/belawo-desk:environment:windows-signing), so the OIDC token only matches
+    # when the job declares this environment. The environment is restricted to the branch
+    # `belawo` and tags `v*`; runs from other refs are blocked.
+    environment: windows-signing
     permissions:
       contents: read
-      id-token: write # OIDC login for Azure signing (only used when AZURE_SIGNING_ENABLED == 'true')
+      id-token: write # OIDC login for Azure signing (only used when SIGNING_ENABLED == 'true')
     env:
       RUST_TARGET: x86_64-pc-windows-msvc
       VCPKG_TRIPLET: x64-windows-static
@@ -230,28 +235,30 @@ jobs:
           }
 
       # ---- Optional code signing (Azure Artifact Signing, formerly Trusted Signing) -------------
-      # Skipped unless the repository variable AZURE_SIGNING_ENABLED is 'true'.
-      # Required repository variables: AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_SUBSCRIPTION_ID,
-      # AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT, AZURE_SIGNING_PROFILE
-      # (the Azure app registration needs a federated credential for this repository and the
-      # "Artifact Signing Certificate Profile Signer" role on the signing account).
+      # Skipped unless the variable SIGNING_ENABLED is 'true' (set it on the `windows-signing`
+      # environment once the certificate profile exists).
+      # Environment secrets (windows-signing): AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+      # Environment variables (windows-signing): SIGNING_ENABLED, SIGNING_ENDPOINT,
+      #   SIGNING_ACCOUNT_NAME, SIGNING_CERT_PROFILE
+      # (the Azure app registration needs a federated credential for environment `windows-signing`
+      # and the "Artifact Signing Certificate Profile Signer" role on the signing account).
       - name: Azure login (OIDC)
-        if: ${{ vars.AZURE_SIGNING_ENABLED == 'true' }}
+        if: ${{ vars.SIGNING_ENABLED == 'true' }}
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Sign payload (exe/dll in the app folder, not recursive)
         # Signed before packaging so that the files inside the portable exe and the MSI are signed too.
         # Third-party payload in sub folders (usbmmidd_v2, printer driver) is intentionally not signed.
-        if: ${{ vars.AZURE_SIGNING_ENABLED == 'true' }}
+        if: ${{ vars.SIGNING_ENABLED == 'true' }}
         uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
-          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT_NAME }}
+          certificate-profile-name: ${{ vars.SIGNING_CERT_PROFILE }}
           files-folder: ${{ github.workspace }}\${{ env.APP_EXE_NAME }}
           files-folder-filter: exe,dll
           files-folder-recurse: false
@@ -288,12 +295,12 @@ jobs:
           sha256sum ../../SignOutput/*.msi
 
       - name: Sign portable exe and msi
-        if: ${{ vars.AZURE_SIGNING_ENABLED == 'true' }}
+        if: ${{ vars.SIGNING_ENABLED == 'true' }}
         uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
-          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT_NAME }}
+          certificate-profile-name: ${{ vars.SIGNING_CERT_PROFILE }}
           files-folder: ${{ github.workspace }}\SignOutput
           files-folder-filter: exe,msi
           files-folder-recurse: false
@@ -310,7 +317,7 @@ jobs:
       - name: Upload BELAWO Desk Windows x64
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: belawo-desk-windows-x86_64-${{ env.VERSION }}${{ vars.AZURE_SIGNING_ENABLED == 'true' && '-signed' || '-unsigned' }}
+          name: belawo-desk-windows-x86_64-${{ env.VERSION }}${{ vars.SIGNING_ENABLED == 'true' && '-signed' || '-unsigned' }}
           path: |
             ./SignOutput/*.exe
             ./SignOutput/*.msi
