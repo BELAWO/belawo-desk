@@ -1145,6 +1145,9 @@ pub(crate) fn display_version_from_release_id(release_id: &str) -> ResultType<St
     Ok(display_version.to_owned())
 }
 
+// BELAWO: see `do_check_software_update`.
+const BELAWO_UPDATE_CHECK_DISABLED: bool = true;
+
 fn clear_software_update_url() {
     let mut update_url = SOFTWARE_UPDATE_URL.lock().unwrap();
     *update_url = String::new();
@@ -1177,6 +1180,14 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
 // Because the url is always `https://api.rustdesk.com/version/latest`.
 #[tokio::main(flavor = "current_thread")]
 pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
+    // BELAWO: the stock update check (api.rustdesk.com + GitHub rustdesk/rustdesk releases) is
+    // disabled, otherwise the updater would replace this branded build with stock RustDesk.
+    // Every update path (auto update, manual check, UI banner, macOS root updater) goes through
+    // this function. Set BELAWO_UPDATE_CHECK_DISABLED to false once a BELAWO updater exists.
+    if BELAWO_UPDATE_CHECK_DISABLED {
+        clear_software_update_url();
+        bail!("Software update check is disabled in BELAWO-Desk");
+    }
     let (request, url) =
         hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
     let proxy_conf = Config::get_socks();
