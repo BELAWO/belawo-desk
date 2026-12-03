@@ -1,0 +1,434 @@
+name: BELAWO Desk - Android
+
+# Builds the Android APKs of BELAWO Desk (rebranded RustDesk, see BRANDING.md) for arm64-v8a and
+# armeabi-v7a (no x86). They are distributed by sideloading from our website, not via Play Store.
+# Modeled on the `build-rustdesk-android` job of upstream `flutter-build.yml` (RustDesk 1.5.3);
+# tool versions and action SHAs are copied from there. Counterpart of belawo-windows.yml: same
+# triggers, same concurrency logic, same conditional signing environment, same release tags.
+# `bridge.yml` is reusable (workflow_call only) and is called below.
+
+on:
+  push:
+    branches:
+      - belawo
+      # TEMP (feat/android only, remove before merge): new workflows cannot be dispatched by hand
+      # before they exist on the default branch, so the feature branch triggers itself.
+      - feat/android
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: belawo-android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Copied from upstream flutter-build.yml (build-rustdesk-android).
+  RUST_VERSION: "1.75"
+  CARGO_NDK_VERSION: "3.1.2"
+  NDK_VERSION: "r28c"
+  ANDROID_FLUTTER_VERSION: "3.24.5"
+  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+
+jobs:
+  generate-bridge:
+    uses: ./.github/workflows/bridge.yml
+
+  build-android:
+    name: apk ${{ matrix.job.abi }}
+    needs: [generate-bridge]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    # Same pattern as belawo-windows.yml: the environment `android-signing` (secrets
+    # ANDROID_SIGNING_KEY, ANDROID_ALIAS, ANDROID_KEY_STORE_PASSWORD, ANDROID_KEY_PASSWORD) is
+    # restricted to the branch `belawo` and tags `v*`. Other refs (feature branches,
+    # workflow_dispatch from a PR branch) run WITHOUT the environment: no secrets, hence an
+    # unsigned build (debug key) that is never released. Without the environment the job must not
+    # fail, so the environment is attached conditionally.
+    environment: ${{ (github.ref == 'refs/heads/belawo' || startsWith(github.ref, 'refs/tags/v')) && 'android-signing' || '' }}
+    permissions:
+      contents: read
+    # Consumed by the `release` job (secrets are only visible inside this job). Both matrix legs
+    # write the same values.
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
+      version_name: ${{ steps.version.outputs.version_name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - {
+              abi: arm64-v8a,
+              target: aarch64-linux-android,
+              ndk_script: ndk_arm64.sh,
+              flutter_platform: android-arm64,
+              libcxx_triple: aarch64-linux-android,
+            }
+          - {
+              abi: armeabi-v7a,
+              target: armv7-linux-androideabi,
+              ndk_script: ndk_arm.sh,
+              flutter_platform: android-arm,
+              libcxx_triple: arm-linux-androideabi,
+            }
+    steps:
+      - name: Free Disk Space (Ubuntu)
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
+        with:
+          tool-cache: false
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: false
+
+      - name: Export GitHub Actions cache environment variables
+        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+               clang \
+               cmake \
+               curl \
+               gcc-multilib \
+               git \
+               g++ \
+               g++-multilib \
+               libayatana-appindicator3-dev \
+               libasound2-dev \
+               libc6-dev \
+               libclang-dev \
+               libunwind-dev \
+               libgstreamer1.0-dev \
+               libgstreamer-plugins-base1.0-dev \
+               libgtk-3-dev \
+               libpulse-dev \
+               libva-dev \
+               libxcb-randr0-dev \
+               libxcb-shape0-dev \
+               libxcb-xfixes0-dev \
+               libxdo-dev \
+               libxfixes-dev \
+               llvm-dev \
+               nasm \
+               ninja-build \
+               openjdk-17-jdk-headless \
+               pkg-config \
+               tree \
+               wget
+
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+
+      - name: Read version from Cargo.toml
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/^version *= *"([^"]+)".*/\1/')
+          if [ -z "$VERSION" ]; then echo "could not read version"; exit 1; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Building BELAWO Desk $VERSION"
+
+      # BELAWO: release tags are v<version>-b<build> (e.g. v1.5.3-b2), exactly as for Windows. The
+      # tag regex must stay in sync with belawo-windows.yml, parse_release_tag() in
+      # libs/belawo_update_core and the `release` job below. Untagged builds are build 0.
+      #
+      #   versionName = <version>-b<build>                          e.g. 1.5.3-b2
+      #   versionCode = (major*10000 + minor*100 + patch) * 100 + build   e.g. 10503*100 + 2 = 1050302
+      #
+      # Why this formula: Android only installs an APK over another one when its versionCode is
+      # strictly higher. The version triple is packed into one number (minor and patch < 100, the
+      # same packing as hbb_common's get_version_number()), then the BELAWO build is appended in the
+      # last two digits (build < 100, enforced below). That is strictly monotone in
+      # (upstream version, build): a new build of the same upstream version always wins, and every
+      # later upstream version (1.5.4 -> 1050400, 1.6.0 -> 1060000) is higher than any build of the
+      # earlier one. It is far above any code upstream RustDesk uses for 1.5.3 (pubspec build
+      # number 71, plus at most 4000 for the per-ABI offsets of --split-per-abi), and stays below
+      # Android's limit of 2100000000 up to version 209.x. Both ABIs deliberately get the SAME
+      # versionCode (no --split-per-abi below, that would add an ABI offset).
+      - name: Derive BELAWO version
+        id: version
+        run: |
+          BUILD=0
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            if [[ ! "${GITHUB_REF_NAME}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-b(0|[1-9][0-9]{0,8})$ ]]; then
+              echo "::error::tag '${GITHUB_REF_NAME}' must look like v<version>-b<build>, e.g. v1.5.3-b2"
+              exit 1
+            fi
+            if [ "${BASH_REMATCH[1]}" != "${VERSION}" ]; then
+              echo "::error::tag version ${BASH_REMATCH[1]} does not match Cargo.toml version ${VERSION}"
+              exit 1
+            fi
+            BUILD="${BASH_REMATCH[2]}"
+          fi
+          IFS=. read -r MAJOR MINOR PATCH <<<"${VERSION}"
+          if [ "${MINOR}" -ge 100 ] || [ "${PATCH}" -ge 100 ] || [ "${BUILD}" -ge 100 ]; then
+            echo "::error::versionCode scheme needs minor < 100, patch < 100 and build < 100 (got ${VERSION}, build ${BUILD})"
+            exit 1
+          fi
+          VERSION_CODE=$(( (MAJOR * 10000 + MINOR * 100 + PATCH) * 100 + BUILD ))
+          if [ "${VERSION_CODE}" -gt 2100000000 ]; then
+            echo "::error::versionCode ${VERSION_CODE} exceeds the Android limit"
+            exit 1
+          fi
+          echo "BELAWO_BUILD=${BUILD}" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${VERSION}-b${BUILD}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "version_name=${VERSION}-b${BUILD}" >> "$GITHUB_OUTPUT"
+          echo "BELAWO Desk ${VERSION}-b${BUILD}, versionCode ${VERSION_CODE}"
+
+      - name: Install flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.ANDROID_FLUTTER_VERSION }}
+
+      - name: Patch flutter
+        run: |
+          cd $(dirname $(dirname $(which flutter)))
+          if [[ "3.24.5" == ${{env.ANDROID_FLUTTER_VERSION}} ]]; then
+            git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+          fi
+
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        id: setup-ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+
+      - name: Setup vcpkg with Github Actions binary cache
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: false
+
+      - name: Install vcpkg dependencies
+        run: |
+          if ! ./flutter/build_android_deps.sh "${{ matrix.job.abi }}"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+        shell: bash
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: "rustfmt"
+
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          prefix-key: belawo-android
+          key: ${{ matrix.job.target }}
+
+      - name: Build rustdesk lib
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          rustup target add ${{ matrix.job.target }}
+          cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
+          ./flutter/${{ matrix.job.ndk_script }}
+          mkdir -p ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi }}
+          cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi }}/librustdesk.so
+
+      - name: Build APK
+        shell: bash
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        run: |
+          export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
+          # Increase Gradle JVM memory for CI builds
+          sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
+          cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.job.libcxx_triple }}/libc++_shared.so ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi }}/
+          # Without key.properties, build.gradle signs with the debug key; the release key is applied
+          # below by apksigner. No --split-per-abi: a single-ABI build keeps the exact versionCode.
+          pushd flutter
+          flutter build apk --release --target-platform ${{ matrix.job.flutter_platform }} \
+            --build-name "${VERSION_NAME}" --build-number "${VERSION_CODE}"
+          popd
+          mkdir -p build-out
+          mv flutter/build/app/outputs/flutter-apk/app-release.apk build-out/unsigned.apk
+          ls -l build-out
+
+      - name: Check application id, version and label
+        run: ./.github/scripts/belawo-android-check-apk.sh build-out/unsigned.apk "${VERSION_CODE}" "${VERSION_NAME}"
+
+      # Signing happens only when ALL four secrets exist (environment android-signing on the
+      # branch belawo / tags v*). Some but not all secrets is a configuration error and fails.
+      - name: Decide whether to sign
+        id: signing
+        env:
+          ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+          ANDROID_ALIAS: ${{ secrets.ANDROID_ALIAS }}
+          ANDROID_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          present=0
+          for v in ANDROID_SIGNING_KEY ANDROID_ALIAS ANDROID_KEY_STORE_PASSWORD ANDROID_KEY_PASSWORD; do
+            if [ -n "${!v}" ]; then present=$((present + 1)); fi
+          done
+          if [ "$present" -eq 4 ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$present" -eq 0 ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "::warning::tag build without Android signing secrets: unsigned (debug key), no release"
+            else
+              echo "No Android signing secrets on this ref: unsigned build (debug key)."
+            fi
+          else
+            echo "::error::only $present of 4 Android signing secrets are set (ANDROID_SIGNING_KEY, ANDROID_ALIAS, ANDROID_KEY_STORE_PASSWORD, ANDROID_KEY_PASSWORD)"
+            exit 1
+          fi
+
+      - name: Sign APK
+        if: ${{ steps.signing.outputs.signed == 'true' }}
+        env:
+          ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+          BELAWO_KEY_ALIAS: ${{ secrets.ANDROID_ALIAS }}
+          BELAWO_KS_PASS: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+          BELAWO_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export BELAWO_KEYSTORE_FILE="${RUNNER_TEMP}/belawo-release.p12"
+          trap 'rm -f "${BELAWO_KEYSTORE_FILE}"' EXIT
+          # The secret is the base64 of a PKCS12 keystore (not JKS); the script passes --ks-type PKCS12.
+          printf '%s' "${ANDROID_SIGNING_KEY}" | base64 -d > "${BELAWO_KEYSTORE_FILE}"
+          ./.github/scripts/belawo-android-sign.sh build-out/unsigned.apk "build-out/BELAWO-Desk-${VERSION_NAME}-${{ matrix.job.abi }}.apk"
+
+      # Runs on every build without secrets: proves on each feature-branch run that the signing
+      # script works with a PKCS12 keystore (generated here, thrown away afterwards).
+      - name: Signing self-test (throwaway PKCS12 key)
+        if: ${{ steps.signing.outputs.signed != 'true' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export BELAWO_KEYSTORE_FILE="${RUNNER_TEMP}/selftest.p12"
+          export BELAWO_KEY_ALIAS=selftest BELAWO_KS_PASS=selftest-pass BELAWO_KEY_PASS=selftest-pass
+          trap 'rm -f "${BELAWO_KEYSTORE_FILE}"' EXIT
+          keytool -genkeypair -storetype PKCS12 -keystore "${BELAWO_KEYSTORE_FILE}" -alias selftest \
+            -keyalg RSA -keysize 2048 -validity 2 -dname "CN=BELAWO CI self-test" \
+            -storepass "${BELAWO_KS_PASS}" -keypass "${BELAWO_KEY_PASS}"
+          ./.github/scripts/belawo-android-sign.sh build-out/unsigned.apk "${RUNNER_TEMP}/selftest-signed.apk"
+          rm -f "${RUNNER_TEMP}/selftest-signed.apk"
+
+      - name: Name the output
+        id: out
+        run: |
+          set -euo pipefail
+          BASE="BELAWO-Desk-${VERSION_NAME}-${{ matrix.job.abi }}"
+          mkdir -p out
+          if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+            mv "build-out/${BASE}.apk" "out/${BASE}.apk"
+            echo "artifact_name=belawo-desk-android-${{ matrix.job.abi }}-${VERSION_NAME}-signed" >> "$GITHUB_OUTPUT"
+            ./.github/scripts/belawo-android-check-apk.sh "out/${BASE}.apk" "${VERSION_CODE}" "${VERSION_NAME}"
+          else
+            # Signed with the debug key only: never to be distributed, hence the suffix.
+            mv build-out/unsigned.apk "out/${BASE}-unsigned.apk"
+            echo "artifact_name=belawo-desk-android-${{ matrix.job.abi }}-${VERSION_NAME}-unsigned" >> "$GITHUB_OUTPUT"
+          fi
+          ls -l out
+          sha256sum out/*
+
+      - name: Upload BELAWO Desk Android apk
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.out.outputs.artifact_name }}
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  # BELAWO: attaches the signed APKs and SHA256SUMS-android.txt to the GitHub release of the tag.
+  # The release itself belongs to the Windows workflow: its `release` job publishes it as `latest`
+  # once update.json and the Windows packages are attached, and update.json stays Windows-only.
+  # Both release jobs run in the same concurrency group (queued, never cancelled), so
+  # "look up the release, create it or upload to it" cannot race:
+  #  * Android first: the release does not exist yet -> it is created as DRAFT (invisible, never
+  #    `latest`), so it cannot displace the current Windows update.json. The Windows job then finds
+  #    the draft, adds its files and publishes it with --latest.
+  #  * Windows first: the release is already published -> the APKs are only added (--clobber).
+  # Only for tags v<ver>-b<n> and only when the APKs were signed (secrets of the environment).
+  release:
+    name: GitHub release (attach APKs)
+    needs: [build-android]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.build-android.outputs.signed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Shared with the `release` job of belawo-windows.yml. Never cancel a running release job.
+    concurrency:
+      group: belawo-release-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download signed APKs
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: belawo-desk-android-*-signed
+          merge-multiple: true
+          path: dist
+
+      - name: Check and checksum the APKs
+        id: files
+        run: |
+          set -euo pipefail
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-b(0|[1-9][0-9]{0,8})$ ]]; then
+            echo "::error::tag '${GITHUB_REF_NAME}' must look like v<version>-b<build>"; exit 1
+          fi
+          NAME="${BASH_REMATCH[1]}-b${BASH_REMATCH[2]}"
+          mkdir -p release
+          for abi in arm64-v8a armeabi-v7a; do
+            f="BELAWO-Desk-${NAME}-${abi}.apk"
+            if [ ! -f "dist/${f}" ]; then echo "::error::missing ${f} in the build artifacts"; ls -R dist; exit 1; fi
+            cp "dist/${f}" "release/${f}"
+          done
+          (cd release && sha256sum -- *.apk > SHA256SUMS-android.txt && cat SHA256SUMS-android.txt)
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          echo "build=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+
+      - name: Attach to the release (create a draft if needed)
+        env:
+          RELEASE_VERSION: ${{ steps.files.outputs.version }}
+          RELEASE_BUILD: ${{ steps.files.outputs.build }}
+        run: |
+          set -euo pipefail
+          if out="$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" 2>&1)"; then
+            gh release upload "${GITHUB_REF_NAME}" release/* --repo "${GITHUB_REPOSITORY}" --clobber
+          elif grep -qi "release not found" <<<"$out"; then
+            # Draft: not visible, not `latest`. The Windows release job publishes it.
+            gh release create "${GITHUB_REF_NAME}" release/* \
+              --repo "${GITHUB_REPOSITORY}" --verify-tag --draft \
+              --title "BELAWO Desk ${RELEASE_VERSION} (build ${RELEASE_BUILD})" \
+              --notes "Signed Windows x64 packages (exe, msi) and update.json, plus signed Android APKs (arm64-v8a, armeabi-v7a) and SHA256SUMS-android.txt for BELAWO Desk ${RELEASE_VERSION}, build ${RELEASE_BUILD}."
+          else
+            echo "$out"
+            exit 1
+          fi

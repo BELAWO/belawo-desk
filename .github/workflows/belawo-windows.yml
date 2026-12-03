@@ -404,6 +404,12 @@ jobs:
     if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.build-windows.outputs.signed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Shared with the `release` job of belawo-android.yml, which attaches the Android APKs to the
+    # same release: both jobs are queued one after the other (never cancelled), so that
+    # "create the release or add to the existing one" cannot race.
+    concurrency:
+      group: belawo-release-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
@@ -469,8 +475,17 @@ jobs:
           set -euo pipefail
           # Draft first, publish once all assets are attached: update.json must never be reachable
           # (releases/latest/download/update.json) before the packages it points to exist.
-          gh release create "${GITHUB_REF_NAME}" release/* \
-            --repo "${GITHUB_REPOSITORY}" --verify-tag --draft \
-            --title "BELAWO Desk ${RELEASE_VERSION} (build ${RELEASE_BUILD})" \
-            --notes "Signed Windows x64 packages (exe, msi) and update.json for BELAWO Desk ${RELEASE_VERSION}, build ${RELEASE_BUILD}."
+          # The Android workflow may have created the (draft) release of this tag already to attach
+          # its APKs; then only add the Windows files. It never makes a release `latest` itself.
+          if out="$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" 2>&1)"; then
+            gh release upload "${GITHUB_REF_NAME}" release/* --repo "${GITHUB_REPOSITORY}" --clobber
+          elif grep -qi "release not found" <<<"$out"; then
+            gh release create "${GITHUB_REF_NAME}" release/* \
+              --repo "${GITHUB_REPOSITORY}" --verify-tag --draft \
+              --title "BELAWO Desk ${RELEASE_VERSION} (build ${RELEASE_BUILD})" \
+              --notes "Signed Windows x64 packages (exe, msi) and update.json for BELAWO Desk ${RELEASE_VERSION}, build ${RELEASE_BUILD}."
+          else
+            echo "$out"
+            exit 1
+          fi
           gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false --latest
