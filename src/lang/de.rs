@@ -826,5 +826,17 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("install-directory-not-empty-tip", "Der ausgewählte Ordner ist nicht leer. Bei der Installation können vorhandene Daten gelöscht werden. Erwägen Sie, einen anderen Ordner auszuwählen."),
         ("Request approval", "Genehmigung anfordern"),
         ("Forever", "Für immer"),
+        ("belawo-update-available-{}-tip", "Update auf BELAWO Desk {} verfügbar"),
+        ("Update now", "Aktualisieren"),
+        ("Check for updates", "Nach Updates suchen"),
+        ("belawo-up-to-date-tip", "BELAWO Desk ist auf dem neuesten Stand."),
+        ("belawo-update-check-failed-tip", "Die Suche nach Updates ist fehlgeschlagen. Bitte prüfen Sie die Internetverbindung."),
+        ("belawo-update-session-tip", "Während einer aktiven Sitzung wird nicht nach Updates gesucht und nichts installiert."),
+        ("Downloading update", "Update wird heruntergeladen"),
+        ("Open settings", "Einstellungen öffnen"),
+        ("belawo-update-permission-tip", "Zum Installieren des Updates muss BELAWO Desk Apps installieren dürfen. Tippen Sie auf „Einstellungen öffnen“, erlauben Sie es dort, kehren Sie zurück und tippen Sie erneut auf „Aktualisieren“."),
+        ("belawo-update-rejected-tip", "Das Update wurde aus Sicherheitsgründen abgelehnt (die Datei oder ihre Signatur konnte nicht geprüft werden). Bitte laden Sie BELAWO Desk erneut von desk.belawo.at herunter."),
+        ("belawo-update-failed-tip", "Das Update ist fehlgeschlagen: {}"),
+        ("belawo-update-install-failed-tip", "Die Installation ist fehlgeschlagen: {}"),
     ].iter().cloned().collect();
 }

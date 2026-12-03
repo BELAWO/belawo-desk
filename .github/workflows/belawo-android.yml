@@ -366,7 +366,15 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 2 -dname "CN=BELAWO CI self-test" \
             -storepass "${BELAWO_KS_PASS}" -keypass "${BELAWO_KEY_PASS}"
           ./.github/scripts/belawo-android-sign.sh build-out/unsigned.apk "${RUNNER_TEMP}/selftest-signed.apk"
-          rm -f "${RUNNER_TEMP}/selftest-signed.apk"
+          # Same for the update manifest (update-android.json), which is otherwise only generated
+          # for tags: the script and the app's parser are exercised on every run. The throwaway key
+          # is not the pinned release key, hence --allow-unpinned-signer (self-test only).
+          ./.github/scripts/belawo-android-manifest.sh --allow-unpinned-signer \
+            "v${VERSION}-b${BELAWO_BUILD}" "${RUNNER_TEMP}/selftest-update-android.json" \
+            "${{ matrix.job.abi }}=${RUNNER_TEMP}/selftest-signed.apk"
+          cargo run --locked -p belawo_update_core --example validate_android_manifest -- \
+            --allow-unpinned-signer "${RUNNER_TEMP}/selftest-update-android.json"
+          rm -f "${RUNNER_TEMP}/selftest-signed.apk" "${RUNNER_TEMP}/selftest-update-android.json"
 
       - name: Name the output
         id: out
@@ -394,7 +402,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # BELAWO: attaches the signed APKs and SHA256SUMS-android.txt to the GitHub release of the tag.
+  # BELAWO: attaches the signed APKs, SHA256SUMS-android.txt and update-android.json (read by the
+  # update notice in the app via https://desk.belawo.at/update-android.json -> releases/latest) to the
+  # GitHub release of the tag.
   # The release itself belongs to the Windows workflow: its `release` job publishes it as `latest`
   # once update.json and the Windows packages are attached, and update.json stays Windows-only.
   # Both release jobs run in the same concurrency group (queued, never cancelled), so
@@ -419,6 +429,19 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      # Needed for the manifest script and for validating the manifest with the parser of the app
+      # (the workspace needs the submodules to resolve).
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
       - name: Download signed APKs
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -441,6 +464,13 @@ jobs:
             cp "dist/${f}" "release/${f}"
           done
           (cd release && sha256sum -- *.apk > SHA256SUMS-android.txt && cat SHA256SUMS-android.txt)
+          # update-android.json: what the app's update notice reads (see belawo-android-manifest.sh).
+          # Only reached for signed builds (job condition); refuses any certificate other than the
+          # pinned one. Not part of update.json, which stays Windows-only.
+          ./.github/scripts/belawo-android-manifest.sh "${GITHUB_REF_NAME}" release/update-android.json \
+            "arm64-v8a=release/BELAWO-Desk-${NAME}-arm64-v8a.apk" \
+            "armeabi-v7a=release/BELAWO-Desk-${NAME}-armeabi-v7a.apk"
+          cargo run --locked -p belawo_update_core --example validate_android_manifest -- release/update-android.json
           echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
           echo "build=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
 

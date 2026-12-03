@@ -14,6 +14,8 @@ use belawo_update_core::{
 use hbb_common::{anyhow::anyhow, bail, log, ResultType};
 use std::{io::Read, sync::Mutex, time::Duration};
 
+pub(crate) mod android;
+
 const MANIFEST_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 lazy_static::lazy_static! {
