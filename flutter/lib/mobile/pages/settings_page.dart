@@ -16,10 +16,12 @@ import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
 import '../../consts.dart';
 import '../../models/model.dart';
+import '../../models/state_model.dart';
 import '../../models/platform_model.dart';
 import '../widgets/deploy_dialog.dart';
 import '../../models/shortcut_model.dart';
 import '../widgets/dialog.dart';
+import '../belawo_android_update.dart';
 import 'home_page.dart';
 import 'mobile_keyboard_shortcuts_page.dart';
 import 'scan_page.dart';
@@ -1073,6 +1075,33 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                       )),
                 ),
                 leading: Icon(Icons.info)),
+            // BELAWO: manual update check (sideloaded app: the update notice, see belawo_android_update.dart)
+            if (isAndroid)
+              SettingsTile(
+                  onPressed: (context) async {
+                    if (await BelawoAndroidUpdate.check(manual: true)) {
+                      gFFI.dialogManager.dismissAll();
+                      gFFI.dialogManager.show((setState, close, context) =>
+                          CustomAlertDialog(
+                            title: Text(translate('Check for updates')),
+                            content: Text(translate(
+                                    'belawo-update-available-{}-tip')
+                                .replaceAll('{}',
+                                    stateGlobal.updateVersion.value)),
+                            actions: [
+                              dialogButton('Cancel',
+                                  isOutline: true, onPressed: close),
+                              dialogButton('Update now', onPressed: () {
+                                close();
+                                BelawoAndroidUpdate.update();
+                              }),
+                            ],
+                            onCancel: close,
+                          ));
+                    }
+                  },
+                  title: Text(translate('Check for updates')),
+                  leading: Icon(Icons.system_update)),
             // BELAWO: attribution required by the AGPL-3.0 licence
             SettingsTile(
                 title: Text('Based on RustDesk (AGPL-3.0)'),

@@ -103,6 +103,14 @@ pub fn create_http_client(tls_type: TlsType, danger_accept_invalid_cert: bool) -
     configure_http_client!(builder, tls_type, danger_accept_invalid_cert, SyncClient)
 }
 
+/// BELAWO: blocking client with a caller-supplied redirect policy and certificate validation
+/// always on (the Android updater only follows redirects to GitHub hosts). Unlike
+/// `create_http_client_with_url_strict` it does no probe request.
+pub fn create_http_client_with_redirect_policy(policy: reqwest::redirect::Policy) -> SyncClient {
+    let builder = SyncClient::builder().redirect(policy);
+    configure_http_client!(builder, TlsType::Rustls, false, SyncClient)
+}
+
 pub fn create_http_client_async(
     tls_type: TlsType,
     danger_accept_invalid_cert: bool,

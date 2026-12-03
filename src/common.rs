@@ -1058,9 +1058,10 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
 }
 
 pub fn check_software_update() {
-    // BELAWO: the Android app has no update check (APKs are distributed via
-    // https://desk.belawo.at/android); the manifest updater is Windows-only. Explicit here
-    // although is_custom_client() already returns true for BELAWO-Desk.
+    // BELAWO: this stock check is not used on Android: APKs are distributed via
+    // https://desk.belawo.at/android and the app only shows an update notice from its own manifest
+    // (src/belawo_update/android.rs, started from Dart). The silent manifest updater is
+    // Windows-only. Explicit here although is_custom_client() already returns true for BELAWO-Desk.
     if cfg!(target_os = "android") || is_custom_client() {
         return;
     }

@@ -29,7 +29,7 @@ pub type Result<T> = std::result::Result<T, UpdateError>;
 
 /// Plain message error; converts into `anyhow::Error` via `?`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpdateError(String);
+pub struct UpdateError(pub(crate) String);
 
 impl fmt::Display for UpdateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -39,7 +39,7 @@ impl fmt::Display for UpdateError {
 
 impl std::error::Error for UpdateError {}
 
-fn err<T>(msg: impl Into<String>) -> Result<T> {
+pub(crate) fn err<T>(msg: impl Into<String>) -> Result<T> {
     Err(UpdateError(msg.into()))
 }
 
@@ -257,7 +257,7 @@ fn validate_artifact(raw: RawArtifact, release: &ReleaseId, format: PackageForma
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` (UTC, seconds precision), shape only.
-fn validate_published(published: &str) -> Result<()> {
+pub(crate) fn validate_published(published: &str) -> Result<()> {
     const SHAPE: &[u8; 20] = b"dddd-dd-ddTdd:dd:ddZ";
     let ok = published.len() == SHAPE.len()
         && published.bytes().zip(SHAPE).all(|(b, shape)| match shape {
@@ -270,6 +270,9 @@ fn validate_published(published: &str) -> Result<()> {
         err(format!("published is not an RFC 3339 UTC timestamp: {published:?}"))
     }
 }
+
+mod android;
+pub use android::*;
 
 #[cfg(test)]
 mod tests;

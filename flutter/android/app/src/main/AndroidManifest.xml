@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- BELAWO: hands the downloaded, verified update APK to the system installer (ApkUpdater.kt) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
@@ -44,6 +46,12 @@
                 <action android:name="com.carriez.flutter_hbb.DEBUG_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <!-- BELAWO: result of the update installation session (ApkUpdater.kt); only the system, via
+             the PendingIntent of this app, delivers to it -->
+        <receiver
+            android:name=".ApkInstallResultReceiver"
+            android:exported="false" />
 
         <service
             android:name=".InputService"

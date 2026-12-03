@@ -292,5 +292,17 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("api_server_empty_tip", "With API Server empty, your custom server defaults to HTTP. Contact your administrator to enable HTTPS."),
         ("android-logs-folder-tip", "Choose Android → media to store log files."),
         ("install-directory-not-empty-tip", "The selected folder is not empty. Installation may delete existing data. Consider choosing a different folder."),
+        ("belawo-update-available-{}-tip", "Update to BELAWO Desk {} available"),
+        ("Update now", "Update"),
+        ("Check for updates", "Check for updates"),
+        ("belawo-up-to-date-tip", "BELAWO Desk is up to date."),
+        ("belawo-update-check-failed-tip", "The update check failed. Please check your internet connection."),
+        ("belawo-update-session-tip", "Updates are not checked or installed while a session is active."),
+        ("Downloading update", "Downloading update"),
+        ("Open settings", "Open settings"),
+        ("belawo-update-permission-tip", "To install the update, BELAWO Desk must be allowed to install apps. Tap \"Open settings\", allow it there, come back and tap \"Update now\" again."),
+        ("belawo-update-rejected-tip", "The update was rejected for security reasons (the file or its signature could not be verified). Please download BELAWO Desk again from desk.belawo.at."),
+        ("belawo-update-failed-tip", "The update failed: {}"),
+        ("belawo-update-install-failed-tip", "The installation failed: {}"),
     ].iter().cloned().collect();
 }

@@ -1163,6 +1163,46 @@ pub fn main_get_version() -> String {
     crate::belawo_update::display_version()
 }
 
+// BELAWO: Android update notice (see src/belawo_update/android.rs). All of these return a JSON
+// string: `{"ok":true,...}` or `{"ok":false,"error":"..."}`. Only called on Android.
+pub fn main_belawo_android_update_check(
+    force: bool,
+    installed_version_code: i64,
+    device_abis: Vec<String>,
+) -> String {
+    crate::belawo_update::android::to_json(crate::belawo_update::android::check(
+        force,
+        installed_version_code.max(0) as u64,
+        &device_abis,
+    ))
+}
+
+pub fn main_belawo_android_update_download(dir: String) -> String {
+    crate::belawo_update::android::to_json(crate::belawo_update::android::download(
+        std::path::Path::new(&dir),
+    ))
+}
+
+pub fn main_belawo_android_update_progress() -> SyncReturn<String> {
+    SyncReturn(crate::belawo_update::android::progress().to_string())
+}
+
+pub fn main_belawo_android_update_verify(
+    apk_package: String,
+    apk_version_code: i64,
+    apk_signers: Vec<String>,
+    installed_version_code: i64,
+    installed_signers: Vec<String>,
+) -> String {
+    crate::belawo_update::android::to_json(crate::belawo_update::android::verify(
+        apk_package,
+        apk_version_code.max(0) as u64,
+        apk_signers,
+        installed_version_code.max(0) as u64,
+        installed_signers,
+    ))
+}
+
 pub fn main_get_fav() -> Vec<String> {
     get_fav()
 }

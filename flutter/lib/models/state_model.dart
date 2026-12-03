@@ -26,6 +26,8 @@ class StateGlobal {
   final isPortrait = false.obs;
 
   final updateUrl = ''.obs;
+  // BELAWO: version of the Android update that is on offer, e.g. `1.5.3-b3` (empty: none)
+  final updateVersion = ''.obs;
 
   String _inputSource = '';
 
