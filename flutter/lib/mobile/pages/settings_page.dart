@@ -1103,7 +1103,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 leading: Icon(Icons.perm_identity)),
             SettingsTile(
               title: Text(translate("Privacy Statement")),
-              onPressed: (context) => launchUrlString(kBelawoAndroidUrl),
+              onPressed: (context) => launchUrlString(kBelawoPrivacyUrl),
               leading: Icon(Icons.privacy_tip),
             )
           ],
