@@ -70,9 +70,9 @@ for pair in "$@"; do
   fi
   # `apksigner verify` exits non-zero unless the signature is valid.
   certs="$("${APKSIGNER}" verify --print-certs "${apk}")"
-  # apksigner prints "Signer #1 certificate ..." for v1/v2 and "Signer (minSdkVersion=..) certificate
+  # apksigner prints "Signer #1 certificate ...", "Signer (minSdkVersion=..) certificate ..." or "V3.0 Signer: certificate
   # ..." for v3 signatures, depending on its version; the same certificate may appear several times.
-  digest="$(sed -nE 's/^Signer .*certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' <<<"${certs}" | tr 'a-f' 'A-F' | sort -u)"
+  digest="$(sed -nE 's/^.*Signer.*certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' <<<"${certs}" | tr 'a-f' 'A-F' | sort -u)"
   if [ "${#digest}" -ne 64 ]; then
     echo "::error::${apk} must have exactly one signing certificate (found: '${digest}')" >&2
     echo "${certs}" >&2
