@@ -253,6 +253,26 @@ jobs:
           mkdir -p ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi }}
           cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/${{ matrix.job.abi }}/librustdesk.so
 
+      # Gradle dependency cache. Maven Central rate-limits (HTTP 429) GitHub runners, so resolved
+      # dependencies are cached instead of fetched on every run. Safety:
+      #  * GitHub scopes caches by ref: a run may only restore caches of its own ref and of the
+      #    default branch (`belawo`); caches written by one feature branch are invisible to
+      #    `belawo`, to tags and to other branches. A feature branch can therefore not poison the
+      #    signed build, while feature branches still benefit from the `belawo` cache.
+      #  * Only the content-addressed Gradle dependency/wrapper dirs are cached: no workspace, no
+      #    build output, no keystore (that only exists in RUNNER_TEMP during the signing step, after
+      #    this one) and no secrets (this step and the build run without them).
+      #  * The cache is saved only after a successful job, never from a half-failed download.
+      - name: Cache Gradle dependencies
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-flutter${{ env.ANDROID_FLUTTER_VERSION }}-${{ hashFiles('flutter/android/**/*.gradle', 'flutter/android/gradle.properties', 'flutter/android/gradle/wrapper/gradle-wrapper.properties', 'flutter/pubspec.lock') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-flutter${{ env.ANDROID_FLUTTER_VERSION }}-
+
       - name: Build APK
         shell: bash
         env:
@@ -265,8 +285,21 @@ jobs:
           # Without key.properties, build.gradle signs with the debug key; the release key is applied
           # below by apksigner. No --split-per-abi: a single-ABI build keeps the exact versionCode.
           pushd flutter
-          flutter build apk --release --target-platform ${{ matrix.job.flutter_platform }} \
-            --build-name "${VERSION_NAME}" --build-number "${VERSION_CODE}"
+          # Maven Central answers GitHub runners with HTTP 429 from time to time. Retry only this
+          # build (max. 3 attempts, waits of 60 s and 180 s); signing is a separate step. Already
+          # downloaded dependencies stay in ~/.gradle, so a retry resolves less each time.
+          attempt=1
+          until flutter build apk --release --target-platform ${{ matrix.job.flutter_platform }} \
+              --build-name "${VERSION_NAME}" --build-number "${VERSION_CODE}"; do
+            if [ "${attempt}" -ge 3 ]; then
+              echo "::error::flutter build apk failed after ${attempt} attempts"
+              exit 1
+            fi
+            wait_s=$(( attempt == 1 ? 60 : 180 ))
+            echo "::warning::flutter build apk failed (attempt ${attempt}/3), retrying in ${wait_s}s"
+            sleep "${wait_s}"
+            attempt=$(( attempt + 1 ))
+          done
           popd
           mkdir -p build-out
           mv flutter/build/app/outputs/flutter-apk/app-release.apk build-out/unsigned.apk
