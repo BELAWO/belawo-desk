@@ -6,6 +6,10 @@ import 'package:get/get.dart';
 
 export 'common/widgets/keyboard_shortcuts/shortcut_constants.dart';
 
+// BELAWO: download / info page of the Android app (sideload, no Play Store). Every link on the
+// mobile UI that used to lead to rustdesk.com points here; Android has no update check of its own.
+const String kBelawoAndroidUrl = 'https://desk.belawo.at/android';
+
 const int kMaxVirtualDisplayCount = 4;
 const int kAllVirtualDisplay = -1;
 

@@ -98,8 +98,10 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId "com.carriez.flutter_hbb"
+        // BELAWO: own application id, so that BELAWO Desk installs next to the official RustDesk app.
+        // `namespace` above stays com.carriez.flutter_hbb on purpose: the Kotlin package and the JNI
+        // function names in the Rust code (Java_com_carriez_flutter_1hbb_*) depend on it.
+        applicationId "at.belawo.desk"
         minSdkVersion 22
         targetSdkVersion 36
         versionCode flutterVersionCode.toInteger()
@@ -117,9 +119,10 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig signingConfigs.release
+            // BELAWO: without key.properties (local and feature-branch builds) the APK is signed with
+            // the debug key. The CI signs release APKs afterwards with apksigner and the BELAWO key
+            // (.github/workflows/belawo-android.yml, .github/scripts/belawo-android-sign.sh).
+            signingConfig keystoreProperties['storeFile'] ? signingConfigs.release : signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules'
         }
     }
