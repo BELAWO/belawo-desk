@@ -377,6 +377,72 @@ pub const KEYS_BUILDIN_SETTINGS: &[&str] = &[
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use hbb_common::config::{
+        belawo_builtin_settings, belawo_default_settings, belawo_overwrite_settings,
+    };
+    use std::collections::HashMap;
+
+    fn expected(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    /// `hbb_common` cannot use the constants of this crate, so its BELAWO presets spell the keys
+    /// out. Pin them here: a typo there would silently turn a preset into a no-op.
+    #[test]
+    fn belawo_presets_match_the_option_constants() {
+        let defaults = belawo_default_settings();
+        assert_eq!(
+            defaults,
+            expected(&[
+                (OPTION_VERIFICATION_METHOD, "use-both-passwords"),
+                (OPTION_TEMPORARY_PASSWORD_LENGTH, "8"),
+                (OPTION_ENABLE_CAMERA, "N"),
+                (OPTION_ENABLE_TUNNEL, "N"),
+                (OPTION_ENABLE_REMOTE_PRINTER, "N"),
+            ])
+        );
+        // unset means "password or click"
+        assert!(!defaults.contains_key(OPTION_APPROVE_MODE));
+
+        // Without cfg(test) in hbb_common the server lock is part of the overwrite settings.
+        let overwrite = belawo_overwrite_settings();
+        assert_eq!(
+            overwrite,
+            expected(&[
+                (OPTION_ALLOW_AUTO_UPDATE, "Y"),
+                (OPTION_ALLOW_REMOTE_CONFIG_MODIFICATION, "N"),
+                (OPTION_ENABLE_LAN_DISCOVERY, "N"),
+                (OPTION_DIRECT_SERVER, "N"),
+                (OPTION_CUSTOM_RENDEZVOUS_SERVER, ""),
+                (OPTION_RELAY_SERVER, ""),
+                (OPTION_API_SERVER, ""),
+                (OPTION_KEY, ""),
+            ])
+        );
+
+        for key in defaults.keys().chain(overwrite.keys()) {
+            assert!(KEYS_SETTINGS.contains(&key.as_str()), "{key}");
+        }
+
+        let builtin = belawo_builtin_settings();
+        assert_eq!(
+            builtin,
+            expected(&[
+                (OPTION_HIDE_SERVER_SETTINGS, "Y"),
+                (OPTION_HIDE_NETWORK_SETTINGS, "Y"),
+                (OPTION_HIDE_PROXY_SETTINGS, "Y"),
+                (OPTION_HIDE_WEBSOCKET_SETTINGS, "Y"),
+            ])
+        );
+        for key in builtin.keys() {
+            assert!(KEYS_BUILDIN_SETTINGS.contains(&key.as_str()), "{key}");
+        }
+    }
+
     /// The glob above and the constants below share one namespace, and Rust
     /// silently prefers the explicit item over a glob import. A key defined on
     /// both sides would therefore compile, with the client and the server

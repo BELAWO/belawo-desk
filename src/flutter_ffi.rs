@@ -1158,8 +1158,9 @@ pub fn main_get_license() -> String {
     get_license()
 }
 
+// BELAWO: Settings -> About shows `1.5.3-b<BELAWO_BUILD>` (the only user of this function).
 pub fn main_get_version() -> String {
-    get_version()
+    crate::belawo_update::display_version()
 }
 
 pub fn main_get_fav() -> Vec<String> {
