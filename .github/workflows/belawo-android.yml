@@ -11,9 +11,6 @@ on:
   push:
     branches:
       - belawo
-      # TEMP (feat/android only, remove before merge): new workflows cannot be dispatched by hand
-      # before they exist on the default branch, so the feature branch triggers itself.
-      - feat/android
     tags:
       - "v*"
   workflow_dispatch:
