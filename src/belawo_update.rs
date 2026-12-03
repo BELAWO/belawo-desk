@@ -33,6 +33,14 @@ pub fn installed_release() -> ResultType<ReleaseId> {
     Ok(ReleaseId::new(crate::VERSION, installed_build())?)
 }
 
+/// Version shown in the UI (Settings -> About): `<upstream version>-b<build>`, e.g. `1.5.3-b2`.
+/// Local/branch builds show `-b0`.
+pub fn display_version() -> String {
+    installed_release()
+        .map(|release| release.to_string())
+        .unwrap_or_else(|_| format!("{}-b{}", crate::VERSION, installed_build()))
+}
+
 pub fn mark_rejected(sha256: &str) {
     let mut rejected = REJECTED_PACKAGES.lock().unwrap();
     if !rejected.iter().any(|s| s == sha256) {

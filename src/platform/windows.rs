@@ -2171,7 +2171,15 @@ pub fn prepare_custom_client_update() -> ResultType<bool> {
     Ok(true)
 }
 
+/// BELAWO: the server (host, key, api, relay) is fixed. Upstream lets a renamed exe such as
+/// `rustdesk-host=evil.example,key=....exe` override it, which would let anyone who can get a
+/// customer to rename the downloaded exe redirect that client to another server.
+const ALLOW_SERVER_FROM_EXE_NAME: bool = false;
+
 pub fn get_license_from_exe_name() -> ResultType<CustomServer> {
+    if !ALLOW_SERVER_FROM_EXE_NAME {
+        bail!("server settings from the executable name are disabled");
+    }
     let mut exe = std::env::current_exe()?.to_str().unwrap_or("").to_owned();
     // if defined portable appname entry, replace original executable name with it.
     if let Ok(portable_exe) = std::env::var(PORTABLE_APPNAME_RUNTIME_ENV_KEY) {
