@@ -145,6 +145,7 @@ fn newer_requires_strictly_greater_version_then_build() {
     assert!(id("1.5.3", 1).is_newer_than(&id("1.5.3", 0)));
     // higher upstream version wins regardless of build
     assert!(id("1.5.4", 0).is_newer_than(&id("1.5.3", 9)));
+    assert!(id("1.5.5", 1).is_newer_than(&id("1.5.3", 3)));
     assert!(id("1.6.0", 1).is_newer_than(&id("1.5.99", 50)));
     assert!(id("2.0.0", 1).is_newer_than(&id("1.99.99", 1)));
     // numeric (not lexicographic) comparison

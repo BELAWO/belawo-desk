@@ -2,7 +2,7 @@ name: BELAWO Desk - Android
 
 # Builds the Android APKs of BELAWO Desk (rebranded RustDesk, see BRANDING.md) for arm64-v8a and
 # armeabi-v7a (no x86). They are distributed by sideloading from our website, not via Play Store.
-# Modeled on the `build-rustdesk-android` job of upstream `flutter-build.yml` (RustDesk 1.5.3);
+# Modeled on the `build-rustdesk-android` job of upstream `flutter-build.yml` (RustDesk 1.5.5);
 # tool versions and action SHAs are copied from there. Counterpart of belawo-windows.yml: same
 # triggers, same concurrency logic, same conditional signing environment, same release tags.
 # `bridge.yml` is reusable (workflow_call only) and is called below.
